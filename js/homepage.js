@@ -13,6 +13,9 @@ const MAX_HISTORY = 5;
 let debounceTimer;
 let currentAbortController = null;
 let searchHistory = JSON.parse(localStorage.getItem('searchHistory')) || [];
+let currentSearchTerm = '';
+let currentOffset = 0;
+const RESULTS_PER_PAGE = 15;
 
 // Sanitize HTML to prevent XSS attacks
 function sanitizeHTML(text) {
@@ -93,10 +96,13 @@ function searchSongs(term) {
     return;
   }
 
+  currentSearchTerm = term;
+  currentOffset = 0;
+
   cancelPreviousRequest();
   toggleLoader(true);
 
-  fetch(`${apiURL}/suggest/${encodeURIComponent(term)}`, {
+  fetch(`${apiURL}/suggest/${encodeURIComponent(term)}?limit=${RESULTS_PER_PAGE}&index=0`, {
     signal: currentAbortController.signal
   })
     .then(res => {
@@ -130,6 +136,7 @@ function searchSongs(term) {
 function showData(data) {
   if (!data.data || data.data.length === 0) {
     result.innerHTML = '<p style="text-align: center; color: #999;">No results found</p>';
+    more.innerHTML = '';
     return;
   }
 
@@ -147,57 +154,87 @@ function showData(data) {
 
   result.innerHTML = `<ul class="songs">${songsList}</ul>`;
 
+  // Show pagination buttons
   more.innerHTML = '';
-  if (data.prev || data.next) {
-    if (data.prev) {
-      more.innerHTML += `<button class="btn" onclick="getMoreSongs('${sanitizeHTML(data.prev)}')">← Prev</button>`;
-    }
-    if (data.next) {
-      more.innerHTML += `<button class="btn" onclick="getMoreSongs('${sanitizeHTML(data.next)}')">Next →</button>`;
-    }
+
+  // Show previous button if not on first page
+  if (currentOffset > 0) {
+    more.innerHTML += `<button class="btn" onclick="loadPreviousPage()">← Prev</button>`;
   }
+
+  // Show next button if we have results (assume there might be more)
+  if (data.data.length >= RESULTS_PER_PAGE) {
+    more.innerHTML += `<button class="btn" onclick="loadNextPage()">Next →</button>`;
+  }
+
+  // Show page info
+  const pageNumber = Math.floor(currentOffset / RESULTS_PER_PAGE) + 1;
+  more.innerHTML += `<span style="margin: 0 15px; font-size: 14px; color: #666;">Page ${pageNumber}</span>`;
 }
 
-function getMoreSongs(url) {
-  if (!url) return;
+function loadNextPage() {
+  if (!currentSearchTerm) return;
 
+  currentOffset += RESULTS_PER_PAGE;
   cancelPreviousRequest();
   toggleLoader(true);
 
-  // Extract the base URL and parameters
-  try {
-    const urlObj = new URL(url);
-    const params = new URLSearchParams(urlObj.search);
-    const searchTerm = params.get('q');
-    const index = params.get('index') || 0;
+  fetch(`${apiURL}/suggest/${encodeURIComponent(currentSearchTerm)}?limit=${RESULTS_PER_PAGE}&index=${currentOffset}`, {
+    signal: currentAbortController.signal
+  })
+    .then(res => {
+      if (!res.ok) {
+        throw new Error(`Server error: ${res.status}`);
+      }
+      return res.json();
+    })
+    .then(data => {
+      if (!data.data || data.data.length === 0) {
+        currentOffset -= RESULTS_PER_PAGE;
+        displayError('No more songs found.');
+        return;
+      }
+      showData(data);
+      window.scrollTo(0, 0);
+    })
+    .catch(err => {
+      if (err.name !== 'AbortError') {
+        currentOffset -= RESULTS_PER_PAGE;
+        displayError('Failed to load more songs. Please try again.');
+        console.error('Pagination error:', err);
+      }
+    })
+    .finally(() => toggleLoader(false));
+}
 
-    // If we can extract search parameters, use direct API call
-    if (searchTerm) {
-      fetch(`${apiURL}/suggest/${encodeURIComponent(searchTerm)}?limit=15&index=${index}`, {
-        signal: currentAbortController.signal
-      })
-        .then(res => {
-          if (!res.ok) {
-            throw new Error(`Server error: ${res.status}`);
-          }
-          return res.json();
-        })
-        .then(data => showData(data))
-        .catch(err => {
-          if (err.name !== 'AbortError') {
-            displayError('Failed to load more songs. Please try again.');
-            console.error('Pagination error:', err);
-          }
-        })
-        .finally(() => toggleLoader(false));
-    } else {
-      throw new Error('Invalid pagination URL');
-    }
-  } catch (err) {
-    displayError('Failed to load more songs. Please search again.');
-    console.error('Pagination parsing error:', err);
-    toggleLoader(false);
-  }
+function loadPreviousPage() {
+  if (!currentSearchTerm || currentOffset < RESULTS_PER_PAGE) return;
+
+  currentOffset -= RESULTS_PER_PAGE;
+  cancelPreviousRequest();
+  toggleLoader(true);
+
+  fetch(`${apiURL}/suggest/${encodeURIComponent(currentSearchTerm)}?limit=${RESULTS_PER_PAGE}&index=${currentOffset}`, {
+    signal: currentAbortController.signal
+  })
+    .then(res => {
+      if (!res.ok) {
+        throw new Error(`Server error: ${res.status}`);
+      }
+      return res.json();
+    })
+    .then(data => {
+      showData(data);
+      window.scrollTo(0, 0);
+    })
+    .catch(err => {
+      if (err.name !== 'AbortError') {
+        currentOffset += RESULTS_PER_PAGE;
+        displayError('Failed to load previous songs. Please try again.');
+        console.error('Pagination error:', err);
+      }
+    })
+    .finally(() => toggleLoader(false));
 }
 
 function getLyrics(artist, songTitle) {
