@@ -26,16 +26,30 @@ function toggleLoader(show) {
 }
 
 function displayError(message) {
-  error.innerHTML = `<p style="color: #d32f2f; padding: 10px; background: #ffebee; border-radius: 4px;">⚠️ ${sanitizeHTML(message)}</p>`;
+  error.innerHTML = `<p style="color: #d32f2f; padding: 10px; background: #ffebee; border-radius: 4px; margin: 0;">⚠️ ${sanitizeHTML(message)}</p>`;
+  error.style.opacity = '1';
+
   setTimeout(() => {
-    error.innerHTML = '';
+    error.style.opacity = '0';
+    error.style.transition = 'opacity 0.3s ease';
+    setTimeout(() => {
+      error.innerHTML = '';
+      error.style.opacity = '1';
+    }, 300);
   }, 5000);
 }
 
 function displaySuccess(message) {
-  error.innerHTML = `<p style="color: #388e3c; padding: 10px; background: #e8f5e9; border-radius: 4px;">✓ ${sanitizeHTML(message)}</p>`;
+  error.innerHTML = `<p style="color: #388e3c; padding: 10px; background: #e8f5e9; border-radius: 4px; margin: 0;">✓ ${sanitizeHTML(message)}</p>`;
+  error.style.opacity = '1';
+
   setTimeout(() => {
-    error.innerHTML = '';
+    error.style.opacity = '0';
+    error.style.transition = 'opacity 0.3s ease';
+    setTimeout(() => {
+      error.innerHTML = '';
+      error.style.opacity = '1';
+    }, 300);
   }, 3000);
 }
 
