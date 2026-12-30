@@ -154,22 +154,26 @@ function showData(data) {
 
   result.innerHTML = `<ul class="songs">${songsList}</ul>`;
 
-  // Show pagination buttons
+  // Show pagination buttons only if relevant
   more.innerHTML = '';
 
-  // Show previous button if not on first page
-  if (currentOffset > 0) {
-    more.innerHTML += `<button class="btn" onclick="loadPreviousPage()">← Prev</button>`;
-  }
+  const hasPreviousPage = currentOffset > 0;
+  const hasNextPage = data.data.length >= RESULTS_PER_PAGE;
 
-  // Show next button if we have results (assume there might be more)
-  if (data.data.length >= RESULTS_PER_PAGE) {
-    more.innerHTML += `<button class="btn" onclick="loadNextPage()">Next →</button>`;
-  }
+  // Only show pagination if there are previous or next pages
+  if (hasPreviousPage || hasNextPage) {
+    if (hasPreviousPage) {
+      more.innerHTML += `<button class="btn" onclick="loadPreviousPage()">← Prev</button>`;
+    }
 
-  // Show page info
-  const pageNumber = Math.floor(currentOffset / RESULTS_PER_PAGE) + 1;
-  more.innerHTML += `<span style="margin: 0 15px; font-size: 14px; color: #666;">Page ${pageNumber}</span>`;
+    if (hasNextPage) {
+      more.innerHTML += `<button class="btn" onclick="loadNextPage()">Next →</button>`;
+    }
+
+    // Show page number only if pagination is active
+    const pageNumber = Math.floor(currentOffset / RESULTS_PER_PAGE) + 1;
+    more.innerHTML += `<span style="margin: 0 15px; font-size: 14px; color: #666;">Page ${pageNumber}</span>`;
+  }
 }
 
 function loadNextPage() {
