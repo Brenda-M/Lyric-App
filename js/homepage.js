@@ -214,16 +214,27 @@ function getLyrics(artist, songTitle) {
     .finally(() => toggleLoader(false));
 }
 
-// Debounced search on input
+// Real-time search on input with debouncing
 search.addEventListener('input', (e) => {
   clearTimeout(debounceTimer);
   const searchTerm = e.target.value.trim();
 
+  // Clear results and errors if search is empty
+  if (searchTerm.length === 0) {
+    result.innerHTML = '<p>Results will be displayed here</p>';
+    error.innerHTML = '';
+    more.innerHTML = '';
+    return;
+  }
+
+  // Show shorter debounce for better UX (100ms instead of 300ms)
   debounceTimer = setTimeout(() => {
     if (searchTerm.length >= 2) {
       searchSongs(searchTerm);
+    } else if (searchTerm.length > 0) {
+      displayError('Type at least 2 characters to search');
     }
-  }, DEBOUNCE_DELAY);
+  }, 100);
 });
 
 // Search on form submit
