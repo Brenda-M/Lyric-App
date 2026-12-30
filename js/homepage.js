@@ -150,23 +150,40 @@ function getMoreSongs(url) {
   cancelPreviousRequest();
   toggleLoader(true);
 
-  fetch(`https://cors-anywhere.herokuapp.com/${url}`, {
-    signal: currentAbortController.signal
-  })
-    .then(res => {
-      if (!res.ok) {
-        throw new Error(`Server error: ${res.status}`);
-      }
-      return res.json();
-    })
-    .then(data => showData(data))
-    .catch(err => {
-      if (err.name !== 'AbortError') {
-        displayError('Failed to load more songs. Please try again.');
-        console.error('Pagination error:', err);
-      }
-    })
-    .finally(() => toggleLoader(false));
+  // Extract the base URL and parameters
+  try {
+    const urlObj = new URL(url);
+    const params = new URLSearchParams(urlObj.search);
+    const searchTerm = params.get('q');
+    const index = params.get('index') || 0;
+
+    // If we can extract search parameters, use direct API call
+    if (searchTerm) {
+      fetch(`${apiURL}/suggest/${encodeURIComponent(searchTerm)}?limit=15&index=${index}`, {
+        signal: currentAbortController.signal
+      })
+        .then(res => {
+          if (!res.ok) {
+            throw new Error(`Server error: ${res.status}`);
+          }
+          return res.json();
+        })
+        .then(data => showData(data))
+        .catch(err => {
+          if (err.name !== 'AbortError') {
+            displayError('Failed to load more songs. Please try again.');
+            console.error('Pagination error:', err);
+          }
+        })
+        .finally(() => toggleLoader(false));
+    } else {
+      throw new Error('Invalid pagination URL');
+    }
+  } catch (err) {
+    displayError('Failed to load more songs. Please search again.');
+    console.error('Pagination parsing error:', err);
+    toggleLoader(false);
+  }
 }
 
 function getLyrics(artist, songTitle) {
