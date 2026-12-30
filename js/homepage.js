@@ -6,94 +6,247 @@ const loader = document.getElementById('loader');
 const error = document.getElementById('error');
 
 const apiURL = 'https://api.lyrics.ovh';
+const MAX_SEARCH_LENGTH = 100;
+const DEBOUNCE_DELAY = 300;
+const MAX_HISTORY = 5;
+
+let debounceTimer;
+let currentAbortController = null;
+let searchHistory = JSON.parse(localStorage.getItem('searchHistory')) || [];
+
+// Sanitize HTML to prevent XSS attacks
+function sanitizeHTML(text) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
 
 function toggleLoader(show) {
   loader.style.display = show ? 'block' : 'none';
 }
 
-function searchSongs(term) {
-  toggleLoader(true);
-  fetch(`${apiURL}/suggest/${term}`)
-    .then(res => res.json())
-    .then(data => showData(data))
-    .catch(err => {
-      displayError('Error fetching data:', err);
-    })
-    .finally(() => toggleLoader(false));
+function displayError(message) {
+  error.innerHTML = `<p style="color: #d32f2f; padding: 10px; background: #ffebee; border-radius: 4px;">⚠️ ${sanitizeHTML(message)}</p>`;
+  setTimeout(() => {
+    error.innerHTML = '';
+  }, 5000);
 }
 
-function showData(data) {
-  const songsList = data.data
-    .map(
-      (song) => `<li>
-        <span><strong>${song.artist.name}</strong> - ${song.title}</span>
-        <button class="btn" data-artist="${song.artist.name}" data-songtitle="${song.title}">Get Lyrics</button>
-      </li>`
-    )
-    .join('');
-
-  result.innerHTML = `<ul class="songs">${songsList}</ul>`;
-  more.innerHTML = data.prev || data.next
-    ? `<button class="btn" onclick="getMoreSongs('${data.prev}')">Prev</button>
-       <button class="btn" onclick="getMoreSongs('${data.next}')">Next</button>`
-    : '';
-}
-
-function getMoreSongs(url) {
-  toggleLoader(true);
-  fetch(`https://cors-anywhere.herokuapp.com/${url}`)
-    .then(res => res.json())
-    .then(data => showData(data))
-    .catch(err => {
-      displayError('Error fetching more songs:', err);
-    })
-    .finally(() => toggleLoader(false));
-}
-
-function getLyrics(artist, songTitle) {
-  toggleLoader(true);
-  fetch(`${apiURL}/v1/${artist}/${songTitle}`)
-    .then(res => res.json())
-    .then(data => {
-      const lyrics = data.lyrics.replace(/(\r\n|\r|\n)/g, '<br>');
-
-      result.innerHTML = `<h2><strong>${artist}</strong> - ${songTitle}</h2>
-                        <span>${lyrics}</span>`;
-      more.innerHTML = '';
-    })
-    .catch(err => {
-      displayError('Error fetching lyrics:', err);
-    })
-    .finally(() => toggleLoader(false));
-}
-
-function displayError(message, err) {
-  error.innerHTML = `<p>${message}</p>`;
-
-  // Clear error message after 3000 milliseconds (3 seconds)
+function displaySuccess(message) {
+  error.innerHTML = `<p style="color: #388e3c; padding: 10px; background: #e8f5e9; border-radius: 4px;">✓ ${sanitizeHTML(message)}</p>`;
   setTimeout(() => {
     error.innerHTML = '';
   }, 3000);
 }
 
+function validateSearchTerm(term) {
+  if (!term || term.trim().length === 0) {
+    return { valid: false, message: 'Please enter a search term' };
+  }
+
+  if (term.length > MAX_SEARCH_LENGTH) {
+    return { valid: false, message: `Search term must be ${MAX_SEARCH_LENGTH} characters or less` };
+  }
+
+  if (term.length < 2) {
+    return { valid: false, message: 'Search term must be at least 2 characters' };
+  }
+
+  return { valid: true };
+}
+
+function saveToHistory(term) {
+  term = term.trim();
+  searchHistory = searchHistory.filter(item => item !== term);
+  searchHistory.unshift(term);
+  searchHistory = searchHistory.slice(0, MAX_HISTORY);
+  localStorage.setItem('searchHistory', JSON.stringify(searchHistory));
+}
+
+function cancelPreviousRequest() {
+  if (currentAbortController) {
+    currentAbortController.abort();
+  }
+  currentAbortController = new AbortController();
+}
+
+function searchSongs(term) {
+  term = term.trim();
+  const validation = validateSearchTerm(term);
+
+  if (!validation.valid) {
+    displayError(validation.message);
+    return;
+  }
+
+  cancelPreviousRequest();
+  toggleLoader(true);
+
+  fetch(`${apiURL}/suggest/${encodeURIComponent(term)}`, {
+    signal: currentAbortController.signal
+  })
+    .then(res => {
+      if (!res.ok) {
+        throw new Error(`Server error: ${res.status}`);
+      }
+      return res.json();
+    })
+    .then(data => {
+      if (!data.data || data.data.length === 0) {
+        result.innerHTML = `<div style="text-align: center; padding: 40px; color: #666;">
+          <p style="font-size: 18px;">🎵 No songs found for "${sanitizeHTML(term)}"</p>
+          <p style="font-size: 14px;">Try searching for another artist or song title</p>
+        </div>`;
+        more.innerHTML = '';
+      } else {
+        showData(data);
+        saveToHistory(term);
+        displaySuccess(`Found ${data.data.length} songs for "${sanitizeHTML(term)}"`);
+      }
+    })
+    .catch(err => {
+      if (err.name !== 'AbortError') {
+        displayError('Failed to fetch songs. Please try again or check your connection.');
+        console.error('Search error:', err);
+      }
+    })
+    .finally(() => toggleLoader(false));
+}
+
+function showData(data) {
+  if (!data.data || data.data.length === 0) {
+    result.innerHTML = '<p style="text-align: center; color: #999;">No results found</p>';
+    return;
+  }
+
+  const songsList = data.data
+    .map((song) => {
+      const artistName = sanitizeHTML(song.artist.name);
+      const songTitle = sanitizeHTML(song.title);
+
+      return `<li>
+        <span><strong>${artistName}</strong> - ${songTitle}</span>
+        <button class="btn" data-artist="${artistName}" data-songtitle="${songTitle}">Get Lyrics</button>
+      </li>`;
+    })
+    .join('');
+
+  result.innerHTML = `<ul class="songs">${songsList}</ul>`;
+
+  more.innerHTML = '';
+  if (data.prev || data.next) {
+    if (data.prev) {
+      more.innerHTML += `<button class="btn" onclick="getMoreSongs('${sanitizeHTML(data.prev)}')">← Prev</button>`;
+    }
+    if (data.next) {
+      more.innerHTML += `<button class="btn" onclick="getMoreSongs('${sanitizeHTML(data.next)}')">Next →</button>`;
+    }
+  }
+}
+
+function getMoreSongs(url) {
+  if (!url) return;
+
+  cancelPreviousRequest();
+  toggleLoader(true);
+
+  fetch(`https://cors-anywhere.herokuapp.com/${url}`, {
+    signal: currentAbortController.signal
+  })
+    .then(res => {
+      if (!res.ok) {
+        throw new Error(`Server error: ${res.status}`);
+      }
+      return res.json();
+    })
+    .then(data => showData(data))
+    .catch(err => {
+      if (err.name !== 'AbortError') {
+        displayError('Failed to load more songs. Please try again.');
+        console.error('Pagination error:', err);
+      }
+    })
+    .finally(() => toggleLoader(false));
+}
+
+function getLyrics(artist, songTitle) {
+  if (!artist || !songTitle) {
+    displayError('Invalid song information');
+    return;
+  }
+
+  cancelPreviousRequest();
+  toggleLoader(true);
+
+  fetch(`${apiURL}/v1/${encodeURIComponent(artist)}/${encodeURIComponent(songTitle)}`, {
+    signal: currentAbortController.signal
+  })
+    .then(res => {
+      if (!res.ok) {
+        throw new Error('Song lyrics not found');
+      }
+      return res.json();
+    })
+    .then(data => {
+      if (!data.lyrics) {
+        displayError('Lyrics not available for this song');
+        return;
+      }
+
+      const lyrics = sanitizeHTML(data.lyrics).replace(/(\r\n|\r|\n)/g, '<br>');
+      const artistName = sanitizeHTML(artist);
+      const title = sanitizeHTML(songTitle);
+
+      result.innerHTML = `<div style="text-align: center;">
+        <h2><strong>${artistName}</strong> - ${title}</h2>
+        <hr style="border: none; border-top: 2px solid #ddd; margin: 20px 0;">
+        <span style="white-space: pre-wrap; text-align: left; display: inline-block;">${lyrics}</span>
+      </div>`;
+      more.innerHTML = '';
+      displaySuccess('Lyrics loaded successfully');
+    })
+    .catch(err => {
+      if (err.name !== 'AbortError') {
+        displayError('Could not find lyrics. Try another song or artist.');
+        console.error('Lyrics error:', err);
+      }
+    })
+    .finally(() => toggleLoader(false));
+}
+
+// Debounced search on input
+search.addEventListener('input', (e) => {
+  clearTimeout(debounceTimer);
+  const searchTerm = e.target.value.trim();
+
+  debounceTimer = setTimeout(() => {
+    if (searchTerm.length >= 2) {
+      searchSongs(searchTerm);
+    }
+  }, DEBOUNCE_DELAY);
+});
+
+// Search on form submit
 form.addEventListener('submit', (e) => {
   e.preventDefault();
   const searchTerm = search.value.trim();
 
-  if (!searchTerm) {
-    displayError('Please enter a search term');
-  } else {
+  if (searchTerm) {
     searchSongs(searchTerm);
     form.reset();
   }
 });
 
+// Handle Get Lyrics button clicks
 result.addEventListener('click', (e) => {
   const clickedEl = e.target;
 
-  if (clickedEl.tagName === 'BUTTON') {
+  if (clickedEl.tagName === 'BUTTON' && clickedEl.classList.contains('btn')) {
     const artist = clickedEl.getAttribute('data-artist');
     const songTitle = clickedEl.getAttribute('data-songtitle');
-    getLyrics(artist, songTitle);
+
+    if (artist && songTitle) {
+      getLyrics(artist, songTitle);
+    }
   }
 });
